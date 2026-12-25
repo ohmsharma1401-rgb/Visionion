@@ -1,0 +1,57 @@
+name: Visionion availability
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/availability.yml]
+
+permissions: {}
+concurrency: visionion-availability
+jobs:
+  check:
+    if: github.repository == 'ohmsharma1401-rgb/Visionion'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Verify frontend, API, demo authentication and database
+        shell: python
+        run: |
+          import json
+          import time
+          import urllib.request as http
+
+          api = "https://visionion-api.onrender.com/api"
+          web = "https://visionion-web.onrender.com"
+
+          def request(url, method="GET", headers=None):
+              req = http.Request(url, method=method, headers=headers or {})
+              with http.urlopen(req, timeout=150) as response:
+                  if response.status != 200:
+                      raise ValueError("Unexpected HTTP status")
+                  return response.read()
+
+          for attempt in range(1, 5):
+              try:
+                  stage = "Render API health"
+                  if json.loads(request(api + "/health")).get("status") != "ok":
+                      raise ValueError("Unhealthy API")
+                  stage = "Demo login"
+                  token = json.loads(request(api + "/auth/demo", "POST"))["access_token"]
+                  if not token:
+                      raise ValueError("Missing token")
+                  stage = "Database read"
+                  history = request(api + "/inspections", headers={"Authorization": "Bearer " + token})
+                  if json.loads(history) != []:
+                      raise ValueError("Unexpected fresh demo history")
+                  stage = "Frontend"
+                  if b'id="root"' not in request(web + "/"):
+                      raise ValueError("Missing application root")
+                  print("API, login, database and frontend passed")
+                  break
+              except (OSError, ValueError, KeyError) as error:
+                  print(f"{stage} failed on attempt {attempt}: {type(error).__name__}", flush=True)
+                  if attempt == 4:
+                      raise SystemExit(f"::error::{stage} failed after four attempts")
+                  time.sleep(30 * attempt)
